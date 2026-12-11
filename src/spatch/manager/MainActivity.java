@@ -45,10 +45,10 @@ import java.util.concurrent.Executors;
  * and Changes (releases, display modes, and phone signing key).
  */
 public final class MainActivity extends Activity {
-    static final String SPOTIFY = "com.spotify.music", INVITE = "source_invite", DOWNLOADED = "apkm_downloaded";
+    static final String SPOTIFY = "com.spotify.music", ORBIT = "spatch.orbit", INVITE = "source_invite", DOWNLOADED = "apkm_downloaded";
     private static final String NOTIFY = "notify_updates";
     private static final String PAGE = "page", CLONE_PKG = "clone_package", CLONE_NAME = "clone_name", CLONE_INSTALLED = "clone_installed:";
-    static final String INSTALLED = "installed_bundle", NIGHTLY = "nightly_patches", BRANCH = "nightly_branch", UPDATE = "start_update";
+    static final String INSTALLED = "installed_bundle", ORBIT_INSTALLED = "installed_orbit", NIGHTLY = "nightly_patches", BRANCH = "nightly_branch", UPDATE = "start_update";
     static final String TOKEN = "github_token";
     private static final String CLONES_SET = "clones_packages";
     private static final String PENDING_KEY = "pending_install_key", PENDING_TAG = "pending_install_tag", PENDING_AT = "pending_install_at";
@@ -69,8 +69,9 @@ public final class MainActivity extends Activity {
     private String pendingTag, pendingKey, pendingDone;
     private boolean busy, installingSelf, conflict, autoUpdate;
     private Look look;
-    private LinearLayout statusCard, changesBox, clonesListBox, buildBox;
-    private TextView buildTitle, buildMeta;
+    private LinearLayout statusCard, changesBox, clonesListBox, buildBox, orbitCard;
+    private TextView buildTitle, buildMeta, orbitStatus;
+    private Button orbitInstall, orbitOpen;
     private ProgressBar buildBar;
     private String buildUrl = Releases.PAGE;
     private boolean buildWasActive, resumed;
@@ -415,6 +416,18 @@ public final class MainActivity extends Activity {
         spotify.addView(invite, look.spaced(4));
         uninstall = look.button("Uninstall Spotify", "delete", Look.Kind.TONAL, v -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + SPOTIFY))));
         spotify.addView(uninstall, look.spaced(8));
+
+        orbitCard = look.card(pages[0], "Spatch (Headless)");
+        orbitStatus = look.text("", 14, look.onSurfaceVariant, false);
+        orbitCard.addView(orbitStatus, look.spaced(4));
+        orbitInstall = look.button("Install Spatch (Headless)", "download", Look.Kind.FILLED, v -> installOrbit());
+        orbitOpen = look.button("Open", "open_in_new", Look.Kind.TONAL, v -> {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(ORBIT);
+            if (launch != null) startActivity(launch);
+            else say("Couldn't open Spatch.");
+        });
+        orbitCard.addView(look.row(orbitInstall, orbitOpen), look.spaced(10));
+        orbitCard.setVisibility(View.GONE);
 
         LinearLayout patchOptions = look.card(pages[0], "Patch options");
         nightly = new M3Switch(this, look);
@@ -909,6 +922,25 @@ public final class MainActivity extends Activity {
         cloneIconReset.setVisibility(icon.isFile() ? View.VISIBLE : View.INVISIBLE);
         clonePkg.setEnabled(!busy);
         cloneName.setEnabled(!busy);
+
+        Releases.Release orbitRel = releases == null ? null : releases.orbitTemplate(nightly.isChecked());
+        PackageInfo orbitInfo = installed(ORBIT);
+        boolean orbitOurs = orbitInfo != null && keys != null && signedByUs(orbitInfo);
+        String orbitTag = prefs.getString(ORBIT_INSTALLED, null);
+        boolean showOrbit = orbitRel != null || orbitInfo != null;
+        orbitCard.setVisibility(showOrbit ? View.VISIBLE : View.GONE);
+        if (showOrbit) {
+            orbitStatus.setText(orbitInfo == null
+                ? "Standalone Spatch app (installs side-by-side with Spotify)."
+                : orbitOurs
+                    ? "Installed (" + orbitInfo.versionName + (orbitTag != null ? ", " + shownPatches(orbitTag) : "") + ")."
+                    : "Installed with another key; uninstall it first to switch to this phone's key.");
+            Look.label(orbitInstall, !orbitOurs ? "Install Spatch (Headless)"
+                : orbitRel != null && !orbitRel.tag.equals(orbitTag) ? "Update Spatch (Headless)" : "Reinstall Spatch (Headless)");
+            look.enable(orbitInstall, !busy && keys != null && orbitRel != null && (apkm.isFile() || info != null));
+            orbitOpen.setVisibility(orbitInfo != null ? View.VISIBLE : View.GONE);
+            look.enable(orbitOpen, !busy && orbitInfo != null);
+        }
     }
 
     /** Spotify's launcher icon as installed, or the manager's own when Spotify isn't. */
@@ -1027,6 +1059,33 @@ public final class MainActivity extends Activity {
                 installingSelf = false;
             });
             Installer.install(this, signed, install.inheriting ? SPOTIFY : null);
+        }, true);
+    }
+
+    /** Assembles and installs the standalone headless Spatch app alongside Spotify. */
+    private void installOrbit() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            say("Allow Spatch Manager to install apps, then tap Install again.");
+            return;
+        }
+        final Releases.Release template = releases == null ? null : releases.orbitTemplate(nightly.isChecked());
+        if (template == null) {
+            say("No standalone Spatch template is published for this channel yet.");
+            return;
+        }
+        final String tag = template.tag;
+        work("Building Spatch (Headless)", () -> {
+            List<File> signed = install.buildOrbit(template, keys);
+            step("Installing", 1, 1);
+            prefs.edit().putString(PENDING_KEY, ORBIT_INSTALLED).putString(PENDING_TAG, tag).putLong(PENDING_AT, System.currentTimeMillis()).commit();
+            main.post(() -> {
+                pendingTag = tag;
+                pendingKey = ORBIT_INSTALLED;
+                pendingDone = "Spatch (Headless) is installed. Find Spatch in your apps.";
+                installingSelf = false;
+            });
+            Installer.install(this, signed, null);
         }, true);
     }
 

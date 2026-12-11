@@ -56,6 +56,7 @@ final class Releases {
     }
 
     Release bundle, manager, nightly, nightlyManager; // nightly*: built from the newest commit, tagged nightly-<commit>
+    Release orbitTemplate, nightlyOrbitTemplate;
     final List<Note> notes = new ArrayList<>();
     final List<Note> commits = new ArrayList<>();
     /** Branches other than main with their own nightly (a branch-<name> prerelease), newest first. */
@@ -64,6 +65,11 @@ final class Releases {
     /** The bundle to install: the nightly when asked for and published, the newest release otherwise. */
     Release bundle(boolean wantNightly) {
         return wantNightly && nightly != null ? nightly : bundle;
+    }
+
+    /** The headless host template APK to assemble: nightly when requested and published, latest stable otherwise. */
+    Release orbitTemplate(boolean wantNightly) {
+        return wantNightly && nightlyOrbitTemplate != null ? nightlyOrbitTemplate : orbitTemplate;
     }
 
     /** With a branch, its nightly and commits stand in for main's; "" is main. */
@@ -165,10 +171,16 @@ final class Releases {
                         r.nightly = release(nightlyIdentity(release, "spatch-bundle.zip", commit), bundleAsset, body);
                         r.nightly.commit = commit.substring(0, 7);
                     }
+                    JSONObject orbitAsset = asset(release, "spatch-orbit-template.apk");
+                    if (commit.length() >= 7 && orbitAsset != null) {
+                        r.nightlyOrbitTemplate = release(nightlyIdentity(release, "spatch-orbit-template.apk", commit), orbitAsset, body);
+                        r.nightlyOrbitTemplate.commit = commit.substring(0, 7);
+                    }
                     continue;
                 }
                 if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
                 if (r.bundle == null && (tag.startsWith("patches-v") || tag.startsWith("bundle-"))) r.bundle = release(tag, asset(release, "spatch-bundle.zip"), body);
+                if (r.orbitTemplate == null && (tag.startsWith("patches-v") || tag.startsWith("bundle-"))) r.orbitTemplate = release(tag, asset(release, "spatch-orbit-template.apk"), body);
                 if (r.manager == null && tag.startsWith("manager-v")) r.manager = release(tag, asset(release, "spatch-manager.apk"), body);
                 if (!body.isEmpty() && r.notes.size() < 12) {
                     String title = release.optString("name", "").trim();

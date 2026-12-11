@@ -52,6 +52,49 @@ final class Install {
         return signed;
     }
 
+    /** Assembles and signs the standalone headless Spatch APK from a template release and Spotify's Orbit library. */
+    List<File> buildOrbit(Releases.Release templateRelease, Keys keys) throws Exception {
+        File template = new File(context.getCacheDir(), "orbit-" + templateRelease.tag + ".apk");
+        if (!template.isFile()) {
+            Releases.download(templateRelease.url, templateRelease.size, template, progress, "Downloading Spatch template");
+        }
+        OrbitAssembler.Spec spec = OrbitAssembler.readSpec(template);
+        byte[] libBytes = resolveOrbitLib(spec);
+        File dir = new File(context.getCacheDir(), "orbit-build");
+        MainActivity.delete(dir);
+        dir.mkdirs();
+        File unsigned = new File(dir, "unsigned-orbit.apk");
+        File signed = new File(dir, "spatch-orbit.apk");
+        progress.step("Assembling Spatch", 0, 2);
+        OrbitAssembler.assemble(template, libBytes, spec, unsigned);
+        progress.step("Signing Spatch", 1, 2);
+        keys.sign(unsigned, signed);
+        unsigned.delete();
+        return java.util.Collections.singletonList(signed);
+    }
+
+    private byte[] resolveOrbitLib(OrbitAssembler.Spec spec) throws Exception {
+        File saved = apkm();
+        if (saved.isFile()) {
+            progress.step("Checking saved APKM for Orbit library", 0, 1);
+            byte[] fromApkm = OrbitAssembler.extractLibFromApkm(saved, spec.libPath);
+            if (fromApkm != null && OrbitAssembler.sha256(fromApkm).equalsIgnoreCase(spec.libSha256)) {
+                return fromApkm;
+            }
+        }
+        PackageInfo info = spotify();
+        if (info != null && info.applicationInfo != null && info.applicationInfo.splitSourceDirs != null) {
+            progress.step("Checking installed Spotify splits", 0, 1);
+            for (String path : info.applicationInfo.splitSourceDirs) {
+                byte[] fromSplit = OrbitAssembler.extractLibFromSplit(new File(path), spec.libPath);
+                if (fromSplit != null && OrbitAssembler.sha256(fromSplit).equalsIgnoreCase(spec.libSha256)) {
+                    return fromSplit;
+                }
+            }
+        }
+        throw new java.io.IOException("Could not find Spotify " + spec.spotifyVersion + " ARM64 library. Choose the matching APKM or install Spotify " + spec.spotifyVersion + ".");
+    }
+
     /**
      * The APKM to patch, or null to patch the installed Spotify instead. In order: a saved APKM
      * that matches the bundle, an unmodified installed Spotify of the right version (or its kept
